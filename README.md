@@ -2,6 +2,8 @@
 
 A modern, lightweight, and versatile browser extension that allows you to easily watch any video in a floating Picture-in-Picture (PiP) window directly from any webpage—featuring one-click toolbar activation, keyboard shortcut support (`Alt+P`), automatic video selection with Shadow DOM traversal, restriction override, dynamic video tracking via ResizeObserver, and an optional Automatic Picture-in-Picture mode.
 
+<img width="2730" height="1536" alt="pip" src="https://github.com/user-attachments/assets/30392f52-110b-4147-9e4e-5e8dde8be868" />
+
 
 Compatible with all major browsers: **Chrome, Brave, Edge, Opera, Vivaldi (Chromium-based)** and **Mozilla Firefox**.
 
