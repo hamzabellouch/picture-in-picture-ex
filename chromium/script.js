@@ -12,72 +12,83 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-function getAllVideos(root = document) {
-  const videos = Array.from(root.querySelectorAll("video"));
-  const elements = root.querySelectorAll("*");
-  for (const el of elements) {
-    if (el.shadowRoot) {
-      videos.push(...getAllVideos(el.shadowRoot));
+(async () => {
+  function getAllVideos(root = document) {
+    const videos = Array.from(root.querySelectorAll("video"));
+    const elements = root.querySelectorAll("*");
+    for (const el of elements) {
+      if (el.shadowRoot) {
+        videos.push(...getAllVideos(el.shadowRoot));
+      }
+    }
+    return videos;
+  }
+
+  function findLargestPlayingVideo() {
+    const videos = getAllVideos()
+      .filter((video) => {
+        if (video.readyState === 0) return false;
+        const rect = video.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      })
+      .sort((v1, v2) => {
+        // Prioritize currently playing videos
+        const v1Playing = !v1.paused && !v1.ended && v1.currentTime > 0;
+        const v2Playing = !v2.paused && !v2.ended && v2.currentTime > 0;
+        if (v1Playing !== v2Playing) {
+          return v2Playing ? 1 : -1;
+        }
+        const r1 = v1.getBoundingClientRect();
+        const r2 = v2.getBoundingClientRect();
+        return (r2.width * r2.height) - (r1.width * r1.height);
+      });
+
+    return videos[0];
+  }
+
+  function notifyBackground(type) {
+    try {
+      chrome.runtime.sendMessage({ type }).catch(() => {});
+    } catch {
+      // Ignore if runtime is unavailable
     }
   }
-  return videos;
-}
 
-function findLargestPlayingVideo() {
-  const videos = getAllVideos()
-    .filter((video) => video.readyState !== 0)
-    .sort((v1, v2) => {
-      // Prioritize currently playing videos
-      const v1Playing = !v1.paused && !v1.ended && v1.currentTime > 0;
-      const v2Playing = !v2.paused && !v2.ended && v2.currentTime > 0;
-      if (v1Playing !== v2Playing) {
-        return v2Playing ? 1 : -1;
+  async function requestPictureInPicture(video) {
+    try {
+      // Override sites that explicitly disable Picture-in-Picture
+      if (video.disablePictureInPicture) {
+        video.disablePictureInPicture = false;
       }
-      const r1 = v1.getBoundingClientRect();
-      const r2 = v2.getBoundingClientRect();
-      return (r2.width * r2.height) - (r1.width * r1.height);
-    });
+      await video.requestPictureInPicture();
+      video.setAttribute("__pip__", "true");
+      notifyBackground("pip-entered");
 
-  if (videos.length === 0) {
-    return;
+      const observer = new ResizeObserver(maybeUpdatePictureInPictureVideo);
+      observer.observe(video);
+
+      video.addEventListener("leavepictureinpicture", () => {
+        observer.disconnect();
+        video.removeAttribute("__pip__");
+        notifyBackground("pip-left");
+      }, { once: true });
+    } catch {
+      // Gracefully handle any rejected request
+    }
   }
 
-  const selected = videos[0];
-  // Override sites that explicitly disable Picture-in-Picture
-  if (selected.disablePictureInPicture) {
-    selected.disablePictureInPicture = false;
+  function maybeUpdatePictureInPictureVideo(entries, observer) {
+    if (!document.pictureInPictureElement) {
+      observer.disconnect();
+      return;
+    }
+    const video = findLargestPlayingVideo();
+    if (video && video !== document.pictureInPictureElement) {
+      observer.disconnect();
+      requestPictureInPicture(video);
+    }
   }
 
-  return selected;
-}
-
-async function requestPictureInPicture(video) {
-  try {
-    await video.requestPictureInPicture();
-    video.setAttribute("__pip__", "true");
-    video.addEventListener("leavepictureinpicture", () => {
-      video.removeAttribute("__pip__");
-    }, { once: true });
-    new ResizeObserver(maybeUpdatePictureInPictureVideo).observe(video);
-  } catch {
-    // Gracefully handle any rejected request
-  }
-}
-
-function maybeUpdatePictureInPictureVideo(entries, observer) {
-  const observedVideo = entries[0].target;
-  if (!document.pictureInPictureElement) {
-    observer.unobserve(observedVideo);
-    return;
-  }
-  const video = findLargestPlayingVideo();
-  if (video && video !== document.pictureInPictureElement) {
-    observer.unobserve(observedVideo);
-    requestPictureInPicture(video);
-  }
-}
-
-(async () => {
   // If any video is already in PiP (whether launched manually, via autoPip, or native player), exit PiP
   if (document.pictureInPictureElement) {
     try {

@@ -61,6 +61,7 @@ out/
 .cache/
 tmp/
 temp/
+_metadata/
 
 # Log files
 *.log

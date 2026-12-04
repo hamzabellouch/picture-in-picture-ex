@@ -13,15 +13,42 @@
 // limitations under the License.
 
 const browserAPI = typeof browser !== "undefined" ? browser : chrome;
+const pipFrames = new Map();
 
 browserAPI.action.onClicked.addListener((tab) => {
   if (!tab || !tab.id) return;
+  const activeFrameId = pipFrames.get(tab.id);
+  const target = activeFrameId !== undefined
+    ? { tabId: tab.id, frameIds: [activeFrameId] }
+    : { tabId: tab.id, allFrames: true };
+
   browserAPI.scripting.executeScript({
-    target: { tabId: tab.id, allFrames: true },
+    target,
     files: ["script.js"],
   }).catch(() => {
     // Ignore error on restricted pages (e.g. about:, addons.mozilla.org)
   });
+});
+
+browserAPI.runtime.onMessage.addListener((message, sender) => {
+  const tabId = sender?.tab?.id;
+  if (tabId === undefined) return;
+
+  if (message?.type === "pip-entered" && sender.frameId !== undefined) {
+    pipFrames.set(tabId, sender.frameId);
+  } else if (message?.type === "pip-left" && pipFrames.get(tabId) === sender.frameId) {
+    pipFrames.delete(tabId);
+  }
+});
+
+browserAPI.tabs.onRemoved.addListener((tabId) => {
+  pipFrames.delete(tabId);
+});
+
+browserAPI.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === "loading") {
+    pipFrames.delete(tabId);
+  }
 });
 
 browserAPI.runtime.onInstalled.addListener(async () => {
@@ -51,7 +78,8 @@ browserAPI.runtime.onStartup.addListener(async () => {
 });
 
 browserAPI.contextMenus.onClicked.addListener(async (info) => {
-  const autoPip = info.checked;
+  if (info.menuItemId !== "autoPip") return;
+  const autoPip = Boolean(info.checked);
   await browserAPI.storage.local.set({ autoPip });
   await updateContentScripts(autoPip);
 });

@@ -12,30 +12,61 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+const pipFrames = new Map();
+
 chrome.action.onClicked.addListener((tab) => {
   if (!tab || !tab.id) return;
+  const activeFrameId = pipFrames.get(tab.id);
+  const target = activeFrameId !== undefined
+    ? { tabId: tab.id, frameIds: [activeFrameId] }
+    : { tabId: tab.id, allFrames: true };
+
   chrome.scripting.executeScript({
-    target: { tabId: tab.id, allFrames: true },
+    target,
     files: ["script.js"],
   }).catch(() => {
     // Ignore error on restricted pages (e.g. chrome://, chrome web store)
   });
 });
 
+chrome.runtime.onMessage.addListener((message, sender) => {
+  const tabId = sender?.tab?.id;
+  if (tabId === undefined) return;
+
+  if (message?.type === "pip-entered" && sender.frameId !== undefined) {
+    pipFrames.set(tabId, sender.frameId);
+  } else if (message?.type === "pip-left" && pipFrames.get(tabId) === sender.frameId) {
+    pipFrames.delete(tabId);
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  pipFrames.delete(tabId);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === "loading") {
+    pipFrames.delete(tabId);
+  }
+});
+
 chrome.runtime.onInstalled.addListener(async () => {
   const { autoPip } = await chrome.storage.local.get({ autoPip: true });
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: "autoPip",
-      contexts: ["action"],
-      title: "Automatic picture-in-picture (BETA)",
-      type: "checkbox",
-      checked: autoPip,
-    }, () => {
-      if (chrome.runtime.lastError) {
-        // Ignore duplicate menu error
-      }
-    });
+  try {
+    await chrome.contextMenus.removeAll();
+  } catch {
+    // Ignore error
+  }
+  chrome.contextMenus.create({
+    id: "autoPip",
+    contexts: ["action"],
+    title: "Automatic picture-in-picture (BETA)",
+    type: "checkbox",
+    checked: autoPip,
+  }, () => {
+    if (chrome.runtime.lastError) {
+      // Ignore duplicate menu error
+    }
   });
   await updateContentScripts(autoPip);
 });
@@ -45,7 +76,9 @@ chrome.runtime.onStartup.addListener(async () => {
   await updateContentScripts(autoPip);
 });
 
-chrome.contextMenus.onClicked.addListener(async ({ checked: autoPip }) => {
+chrome.contextMenus.onClicked.addListener(async (info) => {
+  if (info.menuItemId !== "autoPip") return;
+  const autoPip = Boolean(info.checked);
   await chrome.storage.local.set({ autoPip });
   await updateContentScripts(autoPip);
 });
